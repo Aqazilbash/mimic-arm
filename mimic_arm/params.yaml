@@ -1,0 +1,62 @@
+hand_tracker:
+  ros__parameters:
+    # ---- topics ----
+    left_image_topic: /stereo/left/image_raw
+    right_image_topic: /stereo/right/image_raw
+    pose_topic: /hand/pose
+    closed_topic: /hand/closed
+
+
+    # ---- synchronization ----
+    sync_queue_size: 5          # how many unmatched frames to buffer
+    sync_slop: 0.02             # s, max timestamp difference between left and right
+
+    # ---- MediaPipe ----
+    max_num_hands: 1
+    min_detection_confidence: 0.7
+    min_tracking_confidence: 0.5
+
+    # ---- frame validity checks ----
+    max_row_mismatch_px: 2.0    # reject if palm-center v differs between rectified images
+    min_disparity_px: 1.0       # reject if disparity is below this (point too far / bad match)
+    max_jump_m: 0.15            # reject if the point moves farther than this between frames
+
+    # ---- smoothing (One Euro, applied per axis) ----
+    one_euro.min_cutoff: 1.0    # Hz, smoothing at rest
+    one_euro.beta: 0.05         # how quickly smoothing relaxes with speed (units: 1/m if positions are in m)
+    one_euro.d_cutoff: 1.0      # Hz, smoothing of the speed estimate
+
+    # ---- hand open/closed ----
+    closed_threshold: 0.6       # ratio below which a finger counts as curled
+    open_threshold: 0.8         # ratio above which a finger counts as extended (hysteresis)
+    min_fingers_closed: 4       # how many fingers must be curled to call the hand closed
+
+    # ---- tracking loss ----
+    lost_timeout: 0.4           # s without a valid pose before reporting the hand as lost
+    reset_filter_after: 0.5     # s gap after which the smoothing filters are reset
+
+    # ---- frames ----
+    world_frame: world
+    camera_frame: camera_left_rectified
+
+arm_controller:
+  ros__parameters:
+    # ---- topics ----
+    pose_topic: /hand/pose
+    closed_topic: /hand/closed
+
+    # ---- mapping hand space -> robot space ----
+    scale: 1.0                  # robot motion per unit hand motion
+    hand_reference: [0.0, 0.0, 0.0]    # m, hand position that maps to "home"
+    home: [0.30, 0.0, 0.25]            # m, end effector position at hand_reference
+
+    # ---- safety limits ----
+    workspace_min: [0.15, -0.30, 0.05] # m, robot frame
+    workspace_max: [0.45,  0.30, 0.45] # m, robot frame
+    max_speed: 0.5              # m/s, end effector speed cap
+    command_rate: 50.0          # Hz, control loop timer
+    input_timeout: 0.5          # s without a new pose -> hold position
+
+    # ---- gripper ----
+    gripper_open: 0.0
+    gripper_closed: 1.0
