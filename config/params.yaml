@@ -1,0 +1,42 @@
+hand_tracker:
+  ros__parameters:
+    # ---- topics (verify with `ros2 topic list` while the camera is running) ----
+    color_topic: /camera/camera/color/image_raw
+    depth_topic: /camera/camera/aligned_depth_to_color/image_raw
+    camera_info_topic: /camera/camera/aligned_depth_to_color/camera_info
+    pose_topic: /hand/pose
+    closed_topic: /hand/closed
+
+    # ---- synchronization ----
+    sync_queue_size: 5
+    sync_slop: 0.02                  # s
+
+    # ---- MediaPipe ----
+    hand_model_path: /home/alex/ros2_ws/src/mimic-arm/config/hand_landmarker.task
+    max_num_hands: 1
+    min_detection_confidence: 0.7
+    min_tracking_confidence: 0.5
+
+    # ---- depth sampling ----
+    depth_scale: 0.001               # 16UC1 depth in mm -> m
+    depth_patch_size: 9              # px, square window for the median
+    min_valid_fraction: 0.5
+    min_depth_m: 0.25
+    max_depth_m: 1.5
+
+    # ---- validity / smoothing ----
+    max_jump_m: 0.15
+    one_euro.min_cutoff: 1.0
+    one_euro.beta: 0.05
+    one_euro.d_cutoff: 1.0
+    reset_filter_after: 0.5          # s
+
+    # ---- frames ----
+    world_frame: world
+
+    # ---- frame transformation ----
+    R_wc: [1.0, 0.0, 0.0,
+           0.0, -1.0, 0.0,
+           0.0, 0.0, -1.0]
+    t_wc: [0.0, 0.0, 0.6]    # h = camera height in meters
+

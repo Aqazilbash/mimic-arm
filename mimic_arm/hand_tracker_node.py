@@ -4,13 +4,14 @@ import numpy as np
 import mediapipe as mp
 import rclpy
 from rclpy.node import Node
-from sensor_msgs.msg import Image
+from sensor_msgs.msg import Image, CameraInfo
 from geometry_msgs.msg import PointStamped
 from std_msgs.msg import Bool
 import message_filters
 from cv_bridge import CvBridge
 from mimic_arm.visuals import make_landmarkers, hand_side, to_pixels, draw_hand
 from mimic_arm.smoothing import OneEuro3D
+from rclpy.qos import qos_profile_sensor_data
 
 class HandTracker(Node):
 
@@ -20,19 +21,35 @@ class HandTracker(Node):
         # load parameters from params.yaml
         self.load_params_to_attributes()
 
+        # convert R_wc and t_wc
+        self.R_wc = np.array(self.R_wc, dtype=float).reshape(3, 3)
+        self.t_wc = np.array(self.t_wc, dtype=float)
+
         #Cv Bridge connecting ROS2 and CV
         self.bridge = CvBridge()
 
         #TODO: load calibration parameters from file (see doc for all parameters needed)
+        # camera intrinsics, filled in by the first camera_info message
+        self.fx = self.fy = self.cx = self.cy = None
+        self.info_width = self.info_height = None
+        # camera_info is published continuously, but the values never change, so
+        # we only need the first message
+        self.info_sub = self.create_subscription(
+            CameraInfo,
+            self.camera_info_topic,        # add to params.yaml
+            self.on_camera_info,
+            qos_profile_sensor_data)
+
 
         # initialize mediapipe instances, one for each camera side
-        self.hands_L = make_landmarkers()
-        self.hands_R = make_landmarkers()
+        self.hands = make_landmarkers()
 
         # initial location
         self.hand_location = None
 
         self.last_ts_ms = -1
+        self.last_valid_t = None
+        self.last_point = None
 
         # One Euro Smoothing Filter
         self.filter = OneEuro3D(freq=30.0,
@@ -41,12 +58,11 @@ class HandTracker(Node):
                         dcutoff=self.one_euro_d_cutoff)
         
         # camera images
-        # TODO: connect to camera, read left and right frames as published to the /stereo topics
 
         # message_filters subscribers recieve images, then pass these images into the synchronizer
-        left  = message_filters.Subscriber(self, Image, self.left_image_topic)
-        right = message_filters.Subscriber(self, Image, self.right_image_topic)
-        self.sync = message_filters.ApproximateTimeSynchronizer([left, right], self.sync_queue_size, self.sync_slop)
+        rgb  = message_filters.Subscriber(self, Image, self.color_topic)
+        depth = message_filters.Subscriber(self, Image, self.depth_topic)
+        self.sync = message_filters.ApproximateTimeSynchronizer([rgb, depth], self.sync_queue_size, self.sync_slop)
 
         #when a matched pair is found, run on_frames
         self.sync.registerCallback(self.on_frames)
@@ -55,27 +71,30 @@ class HandTracker(Node):
         self.pose_pub   = self.create_publisher(PointStamped, self.pose_topic, 10)
         self.closed_pub = self.create_publisher(Bool, self.closed_topic, 10)
 
-    def on_frames(self, left_msg, right_msg):
+    def on_frames(self, rgb_msg, depth_msg):
         'runs when a matched pair is found, identifies hand location and publishes to topic'
 
-        # gets raw images
-        left_raw = self.bridge.imgmsg_to_cv2(left_msg, desired_encoding='bgr8')
-        right_raw = self.bridge.imgmsg_to_cv2(right_msg, desired_encoding='bgr8')
-
-        # TODO: frame size check
+        # can't deproject until intrinsics have arrived
+        if self.fx is None:
+            return
         
-        # undistorts images
-        left_frame = self.undistort_image(left_raw, "left")
-        right_frame = self.undistort_image(right_raw, "right")
+        # gets raw images
+        rgb_frame = self.bridge.imgmsg_to_cv2(rgb_msg, desired_encoding='bgr8')
+        depth_frame = self.bridge.imgmsg_to_cv2(depth_msg, desired_encoding='passthrough')
 
+        # frame size check
+        if not(depth_frame.shape[:2] == rgb_frame.shape[:2]):
+            print("error: depth and rgb frame have different dimensions")
+            return
+        
         # get current timestamp in ms, stop if timestamp goes backwards (error)
-        ts_ms = left_msg.header.stamp.sec * 1000 + left_msg.header.stamp.nanosec // 1_000_000
+        ts_ms = rgb_msg.header.stamp.sec * 1000 + rgb_msg.header.stamp.nanosec // 1_000_000
         if ts_ms <= self.last_ts_ms:
             return
         self.last_ts_ms = ts_ms
 
-        # gets 3d hand location based on undistorted image
-        new_location = self.get_3d_hand_location(left_frame, right_frame, ts_ms)
+        # gets 3d hand location
+        new_location = self.get_3d_hand_location(rgb_frame, depth_frame, ts_ms)
 
         # only updates location if valid location found from frames (skips update if mediapipe could not locate a hand in both frames)
         if new_location is None:
@@ -84,7 +103,7 @@ class HandTracker(Node):
         # converts location from camera frame to world frame
         self.hand_location = self.camera_to_world_frame(new_location, self.R_wc, self.t_wc)
 
-        stamp = left_msg.header.stamp
+        stamp = rgb_msg.header.stamp
         t = stamp.sec + stamp.nanosec * 1e-9
         raw = self.hand_location
 
@@ -105,57 +124,48 @@ class HandTracker(Node):
 
         # publishes hand location to /hand/pose
         msg = PointStamped()
-        msg.header.stamp = left_msg.header.stamp
+        msg.header.stamp = rgb_msg.header.stamp
         msg.header.frame_id = self.world_frame
         msg.point.x, msg.point.y, msg.point.z = (float(v) for v in smoothed)
         self.pose_pub.publish(msg)
 
         # TODO: publishes hand state to /hand/closed
-
-    def undistort_image(self, frame, side):
-            # undistorts raw image based on maps determined by camera calibration
-            # returns numpy array 
     
-            if side == "left":
-                img = cv.remap(frame, self.map1_L, self.map2_L, interpolation=cv.INTER_LINEAR)
-            else:
-                img = cv.remap(frame, self.map1_R, self.map2_R, interpolation=cv.INTER_LINEAR)
-            return img
-    
-    def get_3d_hand_location(self, left_frame, right_frame, ts_ms):
+    def get_3d_hand_location(self, rgb_frame, depth_frame, ts_ms):
         'returns hand (X,Y,Z) in camera frame'
 
         # mediapipe reads RGB, opencv reads BGR
-        rgb_l = cv.cvtColor(left_frame, cv.COLOR_BGR2RGB)
-        mp_image_left = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_l)
-        rgb_r = cv.cvtColor(right_frame, cv.COLOR_BGR2RGB)
-        mp_image_right = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_r)
+        rgb = cv.cvtColor(rgb_frame, cv.COLOR_BGR2RGB)
+        mp_image_rgb = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
 
         # finds hand landmarks on both frames
-        result_L = self.hands_L.detect_for_video(mp_image_left, ts_ms)
-        result_R = self.hands_R.detect_for_video(mp_image_right, ts_ms)
+        result = self.hands.detect_for_video(mp_image_rgb, ts_ms)
 
-        # find center location of hand in left & right frames, and disparity between them
-        hL, wL = left_frame.shape[:2] # get width and height of left frame
-        hR, wR = left_frame.shape[:2] # get width and height of right frame
-        (uL, vL) = self.find_hand_center(result_L, wL, hL)
-        (uR, vR) = self.find_hand_center(result_R, wR, hR)
+        #enter location of hand
+        h_rgb, w_rgb = rgb_frame.shape[:2] # get width and height of rgb frame
+        (u, v) = self.find_hand_center(result, w_rgb, h_rgb)
 
-        # if the hand is not detected in either frame, skip
-        if uL is None or uR is None:
+        # if the hand is not detected in frame, skip
+        if u is None:
             return None
 
-        disparity = uL - uR
 
-        # vL and vR should be very similiar, and disparity should be positive to avoid bad read
-        if abs(vL - vR) > self.max_row_mismatch_px:
+        # for more consistent reading, take median depth of pixel window surrounding u,v
+        Z = self.get_depth_sample(depth_frame, u, v)
+
+        # if bad depth reading
+        if Z is None:
             return None
-        if disparity < self.min_disparity_px:
+
+        # if depth is outside range to get accurate results
+        if Z < 0.2 or Z > 3:
             return None
+
+        # deprojection
+        X = (u - self.cx) * Z / self.fx
+        Y = (v - self.cy) * Z / self.fy
 
         # find 3d coordinates
-        pt = np.array([[[uL, vL, disparity]]], dtype = np.float32)
-        X,Y,Z = cv.perspectiveTransform(pt, self.Q)[0,0]
         return np.array([X,Y,Z])
         
 
@@ -176,8 +186,56 @@ class HandTracker(Node):
          v = float(np.mean(ys)) * height
          return u, v
 
+    def get_depth_sample(self, depth_img, u, v, k=3, min_valid=5, depth_scale=0.001):
+        'returns the median depth (in meters) in a window with dims (2k+1)x(2k+1) pixels around pixel (u,v)'
+
+        h, w = depth_img.shape[:2]
+
+        # round float pixel coords to integer indices
+        ui = int(round(u))
+        vi = int(round(v))
+
+        # if the hand center is outside the image, there is no depth to read
+        if ui < 0 or ui >= w or vi < 0 or vi >= h:
+            return None
+        
+        # clip window to the array bounds (avoids negative indices wrapping around)
+        v0, v1 = max(vi - k, 0), min(vi + k + 1, h)
+        u0, u1 = max(ui - k, 0), min(ui + k + 1, w)
+
+        # take numpy indexes [row, column] = [v, u]
+        window = depth_img[v0:v1, u0:u1]
+
+        # keep only valid pixels (0 means no measurement)
+        valid = window[(window > 0) & np.isfinite(window)]
+
+        # too few valid pixels, reading is unreliable
+        if valid.size < min_valid:
+            return None
+
+        # raw value in millimeters, convert to meters
+        return float(np.median(valid)) * depth_scale
+
     def camera_to_world_frame(self, X_cam, R_wc, t_wc):
         return R_wc @ X_cam + t_wc
+
+    def on_camera_info(self, msg):
+        'stores pinhole intrinsics from the first camera_info message, then unsubscribes'
+
+        # K = [fx 0 cx; 0 fy cy; 0 0 1], stored row-major as a flat list
+        self.fx = msg.k[0]
+        self.cx = msg.k[2]
+        self.fy = msg.k[4]
+        self.cy = msg.k[5]
+        self.info_width = msg.width
+        self.info_height = msg.height
+
+        self.get_logger().info(
+            f'intrinsics: fx={self.fx:.1f} fy={self.fy:.1f} '
+            f'cx={self.cx:.1f} cy={self.cy:.1f} ({msg.width}x{msg.height})')
+
+        # no need to keep listening
+        self.destroy_subscription(self.info_sub)
 
     def load_params_to_attributes(self):
         """Copy every parameter from the hand_tracker section of params.yaml
@@ -190,8 +248,7 @@ class HandTracker(Node):
             self.get_logger().debug(f'self.{attr} = {param.value!r}')
     
     def destroy_node(self):
-         self.hands_L.close()
-         self.hands_R.close()
+         self.hands.close()
          super().destroy_node()
 
     

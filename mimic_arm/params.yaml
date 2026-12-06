@@ -1,10 +1,12 @@
 hand_tracker:
   ros__parameters:
     # ---- topics ----
-    left_image_topic: /stereo/left/image_raw
-    right_image_topic: /stereo/right/image_raw
+    rgb_image_topic: /camera/color
+    depth_image_topic: /camera/depth
+    camera_info_topic: /camera_info
     pose_topic: /hand/pose
     closed_topic: /hand/closed
+
 
 
     # ---- synchronization ----
