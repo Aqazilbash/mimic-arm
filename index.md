@@ -131,6 +131,8 @@ We then run the `get_depth_sample()` function on these (u,v) coordinates. The de
 
 Because the hand location as detected by mediapipe will jitter slightly, a smoothing filter is needed to prevent the robot arm from trying to copy this jitter, which would lead to an unsteady hand and excessive wear on the motors. A standard low-pass filter on the hand location eliminates jitter when the hand is still, but causes significant lag when the hand is moving. Here, we use a One Euro filter, which dynamically adjusts cutoff frequency based on the hand's speed, to solve this issue. We use the python `OneEuroFilter` library, and a simple wrapper integrated with the Hand Tracker Node, to use this function.
 
+<video src="docs/Video.mp4" width="640" height="360" controls></video>
+
 ### Flow
 
 * Initialize function, parameters, subscribers, etc.
