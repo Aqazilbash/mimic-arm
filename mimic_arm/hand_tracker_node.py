@@ -28,7 +28,6 @@ class HandTracker(Node):
         #Cv Bridge connecting ROS2 and CV
         self.bridge = CvBridge()
 
-        #TODO: load calibration parameters from file (see doc for all parameters needed)
         # camera intrinsics, filled in by the first camera_info message
         self.fx = self.fy = self.cx = self.cy = None
         self.info_width = self.info_height = None
@@ -46,6 +45,7 @@ class HandTracker(Node):
 
         # initial location
         self.hand_location = None
+        self.hand_closed = False
 
         self.last_ts_ms = -1
         self.last_valid_t = None
@@ -129,7 +129,7 @@ class HandTracker(Node):
         msg.point.x, msg.point.y, msg.point.z = (float(v) for v in smoothed)
         self.pose_pub.publish(msg)
 
-        # TODO: publishes hand state to /hand/closed
+
     
     def get_3d_hand_location(self, rgb_frame, depth_frame, ts_ms):
         'returns hand (X,Y,Z) in camera frame'
@@ -149,6 +149,9 @@ class HandTracker(Node):
         if u is None:
             return None
 
+        # detect if hand is closed or open, and publish
+        closed = self.update_hand_closed(result.hand_world_landmarks[0])
+        self.closed_pub.publish(Bool(data=bool(closed)))
 
         # for more consistent reading, take median depth of pixel window surrounding u,v
         Z = self.get_depth_sample(depth_frame, u, v)
@@ -236,6 +239,27 @@ class HandTracker(Node):
 
         # no need to keep listening
         self.destroy_subscription(self.info_sub)
+
+    def update_hand_closed(self, landmarks):
+        """Updates and returns self.hand_is_closed from one hand's 21 world landmarks."""
+        pts = np.array([[p.x, p.y, p.z] for p in landmarks])
+        wrist = pts[0]
+
+        curled = 0
+        extended = 0
+        for knuckle, tip in ((5, 8), (9, 12), (13, 16), (17, 20)):    # index, middle, ring, pinky
+            ratio = np.linalg.norm(pts[tip] - wrist) / np.linalg.norm(pts[knuckle] - wrist)
+            if ratio < self.closed_ratio:
+                curled += 1
+            elif ratio > self.open_ratio:
+                extended += 1
+
+        if curled >= self.min_fingers_closed:
+            self.hand_is_closed = True
+        elif extended >= self.min_fingers_closed:
+            self.hand_is_closed = False
+        # otherwise keep the previous state
+        return self.hand_is_closed
 
     def load_params_to_attributes(self):
         """Copy every parameter from the hand_tracker section of params.yaml
