@@ -11,7 +11,7 @@ The goal of this project is to allow a person to use their own hand movement to 
 #### Contributors
 Alexander Qazilbash, Liam Brennan, Maddy Fahey, Ophelia Lonzo, Pepper Wang
 #### Demo
-https://youtu.be/ivDGblXTycs?is=RRy5WDLKXKuN4eS9 
+![Demo video of mimic arm](media/IMG_9944(1).MOV)
 
 ### System architecture
 #### Camera
@@ -34,7 +34,7 @@ Our `hand_tracker_node` file takes input from the camera and uses it to calculat
 #### MediaPipe
 Mediapipe is an open-source image recognition framework created by Google that uses a pre-trained deep learning model to track hands. Its palm-detection model identifies the bounding box of the hand in the current frame and localizes the hand in the next frame to reduce runtime. Mediapipe then uses the location of the palm as an input to a secondary model that identifies the hand’s structure, which is represented as 21 discrete points, as shown below.
 
-
+![Diagram of MediaPipe landmarks](media/image.png)
 Fig. 2: The 21 hand landmarks returned by MediaPipe’s Hand Landmarker. Point 0 is the wrist, and points 4, 8, 12, 16, and 20 are the fingertips.
 
 Our program loads these two models from a pre-trained file, hand_landmarker.task, which is downloaded automatically the first time the program runs. It is created in video mode, so that an image and timestamp can be sent to the landmarker in each webcam frame, returning the 21 landmarks per hand and a mirror-corrected label to distinguish left and right. 
