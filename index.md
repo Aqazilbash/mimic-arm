@@ -12,7 +12,7 @@ The goal of this project is to allow a person to use their own hand movement to 
 Alexander Qazilbash, Liam Brennan, Maddy Fahey, Ophelia Lonzo, Pepper Wang
 #### Demo
 
-[![Demo video of mimic arm](https://img.youtube.com/vi/ivDGblXTycs/hqdefault.jpg)](https://www.youtube.com/embed/<VIDEO_ID>)
+[![Demo video of mimic arm](https://img.youtube.com/vi/ivDGblXTycs/hqdefault.jpg)](https://www.youtube.com/embed/ivDGblXTycs)
 
 ### System architecture
 #### Camera
