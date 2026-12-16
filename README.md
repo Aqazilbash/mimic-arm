@@ -24,9 +24,9 @@ Software Requirements: See requirements.txt
 
 ## Code Setup
 
-# ===== ONE-TIME SETUP =====
+### One Time Setup
 
-# laptop
+### laptop
 curl -fsSL https://get.docker.com | sudo sh
 echo 'SUBSYSTEM=="tty", ATTRS{idVendor}=="0403", ATTRS{idProduct}=="6014", ENV{ID_MM_DEVICE_IGNORE}="1", ATTR{device/latency_timer}="1", SYMLINK+="ttyDXL"' | sudo tee /etc/udev/rules.d/99-interbotix-udev.rules
 sudo udevadm control --reload-rules && sudo udevadm trigger
@@ -34,7 +34,7 @@ sudo apt install ros-jazzy-realsense2-camera ros-jazzy-cv-bridge
 grep -q ROS_DOMAIN_ID ~/.bashrc || echo 'export ROS_DOMAIN_ID=18' >> ~/.bashrc
 source ~/.bashrc
 
-# laptop: venv
+### laptop: venv
 cd ~/ros2_ws/src/mimic-arm
 python3 -m venv --system-site-packages realsense_env
 touch realsense_env/COLCON_IGNORE
@@ -43,17 +43,17 @@ pip install "numpy<2" mediapipe pyrealsense2
 pip install "numpy<2"
 deactivate
 
-# laptop: build
+### laptop: build
 cd ~/ros2_ws
 rm -rf build/mimic_arm install/mimic_arm
 source /opt/ros/jazzy/setup.bash
 colcon build --symlink-install --packages-select mimic_arm
 
-# laptop: create container (arm plugged in and on)
+### laptop: create container (arm plugged in and on)
 xhost +local:docker
 sudo docker run -it --net=host --env="DISPLAY=$DISPLAY" --env="QT_X11_NO_MITSHM=1" --env="ROS_DOMAIN_ID=18" --volume="/tmp/.X11-unix:/tmp/.X11-unix:rw" --device=/dev/ttyDXL --name interbotix osrf/ros:humble-desktop
 
-# container
+### container
 echo 'export ROS_DOMAIN_ID=18' >> /root/.bashrc
 apt-get update && apt-get install -y curl sudo
 cd ~
@@ -62,23 +62,23 @@ chmod +x xsarm_amd64_install.sh
 ./xsarm_amd64_install.sh -d humble        # answer n, n, y
 apt-get clean && rm -rf /var/lib/apt/lists/*
 
-# laptop: copy files in
+### laptop: copy files in
 sudo docker cp arm_controller_node.py interbotix:/root/
 sudo docker cp keyboard_teleop.py interbotix:/root/
 sudo docker cp ~/ros2_ws/src/mimic-arm/config/params.yaml interbotix:/root/params.yaml
 sudo docker exec interbotix sed -i "s/wx200/wx250s/g" /root/arm_controller_node.py /root/keyboard_teleop.py
 
 
-# ===== EVERY SESSION =====
+### ===== EVERY SESSION =====
 
-# laptop
+### laptop
 sudo docker restart interbotix
 
-# terminal 1 (laptop): camera
+### terminal 1 (laptop): camera
 source /opt/ros/jazzy/setup.bash
 ros2 launch realsense2_camera rs_launch.py align_depth.enable:=true
 
-# terminal 2 (laptop): hand tracker
+### terminal 2 (laptop): hand tracker
 cd ~/ros2_ws
 source /opt/ros/jazzy/setup.bash
 source install/setup.bash
@@ -87,7 +87,7 @@ export FASTDDS_BUILTIN_TRANSPORTS=UDPv4
 ros2 run mimic_arm hand_tracker --ros-args --params-file ~/ros2_ws/src/mimic-arm/config/params.yaml
 
 
-# terminal 3 (container): arm driver
+### terminal 3 (container): arm driver
 xhost +local:docker
 sudo docker start interbotix 
 sudo docker exec -it interbotix bash
@@ -95,7 +95,7 @@ source /opt/ros/humble/setup.bash
 source ~/interbotix_ws/install/setup.bash
 ros2 launch interbotix_xsarm_control xsarm_control.launch.py robot_model:=wx250s
 
-# terminal 4 (container): arm controller
+### terminal 4 (container): arm controller
 sudo docker exec -it interbotix bash
 source /opt/ros/humble/setup.bash
 source ~/interbotix_ws/install/setup.bash
